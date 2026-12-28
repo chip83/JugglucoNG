@@ -528,12 +528,16 @@ fun JournalEntrySheet(
         else -> null
     }
     val carbStart = carbHabit.usual.takeIf { existingEntry == null }
-    // Clearing a dose is an edit too. A later history refresh must leave the field empty.
-    var insulinAmountEdited by remember(initialDraft, draft.type, draft.insulinPresetId, draft.timestamp) {
+    // Clearing a dose is an edit too. Neither a history refresh nor another insulin or time
+    // may fill the field again.
+    var insulinAmountEdited by remember(initialDraft, draft.type) { mutableStateOf(false) }
+    // Focus only holds the suggestion still for typing over it. The amount is still the
+    // suggestion, so another insulin or time must replace it with its own.
+    var insulinAmountFocused by remember(initialDraft, draft.type, draft.insulinPresetId, draft.timestamp) {
         mutableStateOf(false)
     }
     LaunchedEffect(existingEntry?.id, draft.type, suggestedAmount) {
-        if (existingEntry == null && !insulinAmountEdited) {
+        if (existingEntry == null && !insulinAmountEdited && !insulinAmountFocused) {
             draft = draft.withSuggestedAmount(suggestedAmount?.let(::formatFloatForEditor))
         }
     }
@@ -754,7 +758,7 @@ fun JournalEntrySheet(
                                     amountSuggested = false
                                 )
                             },
-                            onFocus = { insulinAmountEdited = true },
+                            onFocus = { insulinAmountFocused = true },
                             label = stringResource(R.string.journal_type_insulin),
                             suffix = stringResource(R.string.unit_insulin_short),
                             prominent = true,

@@ -3,12 +3,14 @@ package tk.glucodata.ui.journal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -83,6 +86,10 @@ class JournalAmountHintSheetTests {
         isArchived = false,
         countsTowardIob = true,
         sortOrder = 0
+    )
+
+    private val basal = rapid.copy(
+        id = 2L, displayName = "Lantus", countsTowardIob = false, sortOrder = 1, useForCalculation = false
     )
 
     private var savedEntries = emptyList<JournalEntryInput>()
@@ -201,11 +208,14 @@ class JournalAmountHintSheetTests {
         compose.onNodeWithText("Pair insulin").assertDoesNotExist()
     }
 
-    private fun usualDoses(amount: Float): List<JournalEntry> = (1..3).map { daysAgo ->
+    private fun usualDoses(
+        amount: Float,
+        preset: JournalInsulinPreset = rapid
+    ): List<JournalEntry> = (1..3).map { daysAgo ->
         val time = timestamp - daysAgo * 86_400_000L
         JournalEntry(
-            id = daysAgo.toLong(), timestamp = time, type = JournalEntryType.INSULIN,
-            title = rapid.displayName, amount = amount, insulinPresetId = rapid.id,
+            id = preset.id * 10 + daysAgo, timestamp = time, type = JournalEntryType.INSULIN,
+            title = preset.displayName, amount = amount, insulinPresetId = preset.id,
             sensorSerial = null, note = null, glucoseValueMgDl = null, durationMinutes = null,
             intensity = null, foodId = null, proteinGrams = null, fatGrams = null,
             source = JournalEntrySource.MANUAL, sourceRecordId = null, createdAt = time, updatedAt = time
@@ -270,6 +280,58 @@ class JournalAmountHintSheetTests {
     }
 
     @Test
+    fun aClearedDoseStaysEmptyWhenTheInsulinChanges() {
+        history = usualDoses(6f) + usualDoses(20f, basal)
+        showSheet(type = JournalEntryType.INSULIN, presets = listOf(rapid, basal))
+
+        compose.onNode(hasSetTextAction() and hasText("6")).performTextReplacement("")
+        selectInsulin(basal)
+
+        saveButton().assertIsNotEnabled()
+    }
+
+    @Test
+    fun aClearedDoseStaysEmptyWhenTheTimeChangesAndHistoryRefreshes() {
+        history = usualDoses(6f)
+        showSheet(type = JournalEntryType.INSULIN)
+
+        compose.onNode(hasSetTextAction() and hasText("6")).performTextReplacement("")
+        // Holding the time sets it to now.
+        compose.onNodeWithContentDescription("${Applic.app.getString(R.string.time)}, ", substring = true)
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        compose.runOnIdle { history = usualDoses(8f) }
+
+        saveButton().assertIsNotEnabled()
+    }
+
+    @Test
+    fun aTypedDoseSurvivesAnInsulinChange() {
+        history = usualDoses(6f) + usualDoses(20f, basal)
+        showSheet(type = JournalEntryType.INSULIN, presets = listOf(rapid, basal))
+
+        compose.onNode(hasSetTextAction() and hasText("6")).performTextReplacement("4")
+        selectInsulin(basal)
+
+        save()
+        assertEquals(4f, savedEntries.single().amount)
+        assertEquals(basal.id, savedEntries.single().insulinPresetId)
+    }
+
+    @Test
+    fun aDoseOnlyTappedFollowsTheNewInsulin() {
+        history = usualDoses(6f) + usualDoses(20f, basal)
+        showSheet(type = JournalEntryType.INSULIN, presets = listOf(rapid, basal))
+
+        compose.onNode(hasSetTextAction() and hasText("6")).performTouchInput { click() }
+        selectInsulin(basal)
+
+        save()
+        assertEquals(20f, savedEntries.single().amount)
+        assertEquals(basal.id, savedEntries.single().insulinPresetId)
+    }
+
+    @Test
     fun aCarbHintSuppressesTheUsualInsulinDose() {
         history = usualDoses(6f)
         showSheet(hint = carbsHint, type = JournalEntryType.INSULIN)
@@ -327,6 +389,11 @@ class JournalAmountHintSheetTests {
         save()
         assertEquals(recorded.id, savedEntries.single().id)
         assertEquals(3f, savedEntries.single().amount)
+    }
+
+    private fun selectInsulin(preset: JournalInsulinPreset) {
+        compose.onNode(hasClickAction() and hasText(preset.displayName)).performClick()
+        compose.waitForIdle()
     }
 
     private fun saveButton(): SemanticsNodeInteraction {
